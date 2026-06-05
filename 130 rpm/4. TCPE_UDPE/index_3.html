@@ -1,0 +1,943 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Setpoint Control - CAST-128</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/3.7.0/chart.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/hammer.js/2.0.8/hammer.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/chartjs-plugin-zoom/1.2.1/chartjs-plugin-zoom.min.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1000px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .container {
+            background-color: #f5f5f5;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+            margin-bottom: 20px;
+        }
+        .form-group {
+            margin-bottom: 15px;
+        }
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+        }
+        input {
+            width: 100%;
+            padding: 8px;
+            margin-bottom: 10px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 16px;
+        }
+        button {
+            background-color: #4CAF50;
+            color: white;
+            padding: 10px 15px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+            margin: 5px;
+        }
+        button:hover {
+            background-color: #45a049;
+        }
+        #status {
+            margin-top: 20px;
+            padding: 10px;
+            border-radius: 4px;
+            display: none;
+        }
+        .success {
+            background-color: #dff0d8;
+            color: #3c763d;
+        }
+        .error {
+            background-color: #f2dede;
+            color: #a94442;
+        }
+        .graph-container {
+            position: relative;
+            height: 400px;
+            width: 100%;
+            margin-top: 20px;
+            background-color: white;
+            padding: 15px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+        }
+        .button-container {
+            display: flex;
+            gap: 10px;
+            margin-top: 10px;
+        }
+        .zoom-button {
+            flex: 1;
+        }
+        .transient-analysis {
+            margin-top: 20px;
+            padding: 15px;
+            background-color: #f9f9f9;
+            border-radius: 8px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+        }
+        .transient-analysis h3 {
+            margin-top: 0;
+            color: #333;
+            border-bottom: 1px solid #ddd;
+            padding-bottom: 8px;
+        }
+        .analysis-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 10px;
+        }
+        .analysis-item {
+            background-color: white;
+            padding: 10px;
+            border-radius: 5px;
+            border-left: 4px solid #4CAF50;
+        }
+        .analysis-item h4 {
+            margin: 0 0 5px 0;
+            color: #555;
+        }
+        .analysis-value {
+            font-size: 18px;
+            font-weight: bold;
+            color: #333;
+        }
+        .legend-container {
+            display: flex;
+            flex-wrap: wrap;
+            margin-top: 10px;
+            padding: 5px;
+            gap: 15px;
+            align-items: center;
+            background-color: rgba(255, 255, 255, 0.8);
+            border-radius: 4px;
+        }
+        .legend-item {
+            display: flex;
+            align-items: center;
+            margin-right: 15px;
+        }
+        .legend-color {
+            width: 15px;
+            height: 3px;
+            margin-right: 5px;
+        }
+        .legend-label {
+            font-size: 11px;
+            color: #555;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2>Setpoint Control Panel (Cloud Server)</h2>
+        
+        <div id="setpointForm">
+            <div style="display: flex; gap: 15px; align-items: flex-end; flex-wrap: wrap;">
+                <div class="form-group" style="flex: 3; min-width: 180px;">
+                    <label for="setpoint">Setpoint (degrees):</label>
+                    <input type="number" id="setpoint" placeholder="Enter setpoint value" required>
+                </div>
+                <div class="form-group" style="flex: 1; min-width: 80px;">
+                    <label for="kp">Kp</label>
+                    <input type="number" id="kp" placeholder="Kp" step="any" value="0">
+                </div>
+                <div class="form-group" style="flex: 1; min-width: 80px;">
+                    <label for="ki">Ki</label>
+                    <input type="number" id="ki" placeholder="Ki" step="any" value="0">
+                </div>
+                <div class="form-group" style="flex: 1; min-width: 80px;">
+                    <label for="kd">Kd</label>
+                    <input type="number" id="kd" placeholder="Kd" step="any" value="0">
+                </div>
+            </div>
+            <button onclick="sendSetpoint()" style="background-color: #2196F3;">Send Setpoint</button>
+            <button onclick="sendPID()" style="background-color: #FF9800;">Update PID</button>
+        </div>
+
+        <div id="status"></div>
+
+        <div class="graph-container">
+            <canvas id="motorGraph"></canvas>
+            <div class="legend-container" id="analysisLegend" style="display: none;"></div>
+        </div>
+        
+        <div class="button-container">
+            <button class="zoom-button" onclick="resetZoom()">Reset Zoom</button>
+            <button class="zoom-button" onclick="calculateTransient()">Analyze Transient Response</button>
+            <button class="zoom-button" onclick="toggleAnalysisMarkers()">Toggle Analysis Lines</button>
+        </div>
+        
+        <div class="transient-analysis" id="transientAnalysis" style="display: none;">
+            <h3>Transient Response Analysis</h3>
+            <div class="analysis-grid">
+                <div class="analysis-item">
+                    <h4>Delay Time (s)</h4>
+                    <div id="delayTime" class="analysis-value">-</div>
+                </div>
+                <div class="analysis-item">
+                    <h4>Rise Time (s)</h4>
+                    <div id="riseTime" class="analysis-value">-</div>
+                </div>
+                <div class="analysis-item">
+                    <h4>Peak Time (s)</h4>
+                    <div id="peakTime" class="analysis-value">-</div>
+                </div>
+                <div class="analysis-item">
+                    <h4>Settling Time (s)</h4>
+                    <div id="settlingTime" class="analysis-value">-</div>
+                </div>
+                <div class="analysis-item">
+                    <h4>Maximum Overshoot (%)</h4>
+                    <div id="maxOvershoot" class="analysis-value">-</div>
+                </div>
+                <div class="analysis-item">
+                    <h4>Steady State Error</h4>
+                    <div id="steadyStateError" class="analysis-value">-</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let ws;
+        let chart;
+        let startTime;
+        let responseStartTime = null;
+        let currentSetpoint = 0;
+        let initialPosition = 0;       
+        let reachedSetpoint = false;
+        let setpointReachedTime = null;
+        let transientCalculated = false; 
+        const maxDataPoints = 1000;
+        
+        let timeData = [];
+        let positionData = [];
+        let setpointData = [];
+        let setpointChangedTime = null;
+        
+        let analysisMarkers = {
+            delayTime: null,
+            riseTimeStart: null,
+            riseTimeEnd: null,
+            peakTime: null,
+            settlingTime: null,
+            visible: false
+        };
+        
+        let analysisResults = {
+            delayTime: null,
+            riseTimeStart: null,
+            riseTimeEnd: null,
+            peakTime: null,
+            peakValue: null,
+            settlingTime: null,
+            maxOvershoot: null,
+            steadyStateValue: null
+        };
+        
+        function initChart() {
+            const ctx = document.getElementById('motorGraph').getContext('2d');
+            chart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [
+                        {
+                            label: 'Actual Position',
+                            data: [],
+                            borderColor: 'rgb(75, 192, 192)',
+                            borderWidth: 2,
+                            tension: 0.3,
+                            fill: false,
+                            pointRadius: 0
+                        },
+                        {
+                            label: 'Setpoint',
+                            data: [],
+                            borderColor: 'rgb(255, 99, 132)',
+                            borderWidth: 2,
+                            borderDash: [5, 5],
+                            tension: 0,
+                            fill: false,
+                            pointRadius: 0
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        x: {
+                            type: 'linear',
+                            title: {
+                                display: true,
+                                text: 'Time (seconds)',
+                                font: { size: 14, weight: 'bold' }
+                            },
+                            grid: { color: 'rgba(0, 0, 0, 0.1)' },
+                            ticks: {
+                                callback: function(value) {
+                                    return (value / 1000).toFixed(3);
+                                }
+                            }
+                        },
+                        y: {
+                            title: {
+                                display: true,
+                                text: 'Position (degrees)',
+                                font: { size: 14, weight: 'bold' }
+                            },
+                            grid: { color: 'rgba(0, 0, 0, 0.1)' }
+                        }
+                    },
+                    animation: false,
+                    plugins: {
+                        legend: {
+                            position: 'top',
+                            labels: {
+                                usePointStyle: true,
+                                padding: 20,
+                                font: { size: 12 }
+                            }
+                        },
+                        tooltip: {
+                            mode: 'index',
+                            intersect: false,
+                            callbacks: {
+                                label: function(context) {
+                                    let label = context.dataset.label || '';
+                                    if (label) { label += ': '; }
+                                    label += context.parsed.y.toFixed(3) + '°';
+                                    return label;
+                                },
+                                title: function(tooltipItems) {
+                                    return (tooltipItems[0].parsed.x / 1000).toFixed(3) + ' s';
+                                }
+                            }
+                        },
+                        zoom: {
+                            pan: { enabled: true, mode: 'xy' },
+                            zoom: {
+                                wheel: { enabled: true },
+                                pinch: { enabled: true },
+                                mode: 'xy',
+                            }
+                        }
+                    },
+                    interaction: {
+                        mode: 'nearest',
+                        axis: 'x',
+                        intersect: false
+                    }
+                }
+            });
+            addData(0, 0, 0);
+        }
+
+        function resetZoom() {
+            chart.resetZoom();
+        }
+
+        function updateChartScale(setpoint) {
+            const maxY = Math.max(setpoint * 2, 360);
+            const minY = -10;
+            
+            chart.options.scales.y.max = maxY;
+            chart.options.scales.y.min = minY;
+            chart.update('none');
+        }
+
+        function addData(time, actualPosition, targetPosition) {
+            timeData.push(time);
+            positionData.push(actualPosition);
+            setpointData.push(targetPosition);
+            
+            if (setpointChangedTime !== null && responseStartTime === null) {
+                const deadband = 0.2; 
+                if (Math.abs(actualPosition - initialPosition) > deadband) {
+                    responseStartTime = time;
+                }
+            }
+            
+            if (!reachedSetpoint && setpointChangedTime !== null && Math.abs(currentSetpoint) > 0.1) {
+                const error = Math.abs(actualPosition - targetPosition);
+                if (error < 0.5) {
+                    reachedSetpoint = true;
+                    setpointReachedTime = time;
+                }
+            }
+
+            chart.data.labels.push(time);
+            chart.data.datasets[0].data.push(actualPosition);
+            chart.data.datasets[1].data.push(targetPosition);
+
+            if (chart.data.labels.length > maxDataPoints) {
+                chart.data.labels.shift();
+                chart.data.datasets[0].data.shift();
+                chart.data.datasets[1].data.shift();
+            }
+
+            chart.update('none');
+
+            if (reachedSetpoint && !transientCalculated && (time - setpointReachedTime) >= 2000) {
+                transientCalculated = true;
+                showStatus('Target reached and stabilized', 'success');
+                calculateTransient();
+            }
+        }
+        
+        function connectWebSocket() {
+            // INI ADALAH BARIS YANG SAYA REVISI AGAR OTOMATIS MENDETEKSI IP SERVER KAMPUS
+            ws = new WebSocket('ws://' + window.location.host);
+            
+            ws.onopen = () => {
+                showStatus('Connected to server', 'success');
+                startTime = performance.now();
+                reachedSetpoint = false;
+                setpointReachedTime = null;
+            };
+            
+            ws.onmessage = (event) => {
+                const raw = event.data.trim();
+
+                if (raw.startsWith('{')) {
+                    try {
+                        const jsonData = JSON.parse(raw);
+                        if (jsonData.type === 'pid_ack') {
+                            console.log(`PID ACK → Kp: ${jsonData.Kp}, Ki: ${jsonData.Ki}, Kd: ${jsonData.Kd}`);
+                        }
+                    } catch (e) { }
+                    return; 
+                }
+
+                const val = parseFloat(raw);
+                if (isNaN(val)) return;
+
+                const currentAngle = val * 180 / Math.PI;
+                const elapsedTime = performance.now() - startTime;
+                addData(elapsedTime, currentAngle, currentSetpoint);
+            };
+            
+            ws.onerror = (error) => {
+                showStatus('Connection error! Please refresh the page.', 'error');
+            };
+            
+            ws.onclose = () => {
+                if (!reachedSetpoint) {
+                    showStatus('Connection lost. Reconnecting...', 'error');
+                    setTimeout(connectWebSocket, 3000);
+                }
+            };
+        }
+        
+        function sendPID() {
+            const kp = parseFloat(document.getElementById('kp').value);
+            const ki = parseFloat(document.getElementById('ki').value);
+            const kd = parseFloat(document.getElementById('kd').value);
+
+            if (isNaN(kp) || isNaN(ki) || isNaN(kd)) {
+                showStatus('Nilai Kp, Ki, Kd tidak valid!', 'error');
+                return;
+            }
+            if (!ws || ws.readyState !== WebSocket.OPEN) {
+                showStatus('Tidak terhubung ke server!', 'error');
+                return;
+            }
+
+            const pidMessage = JSON.stringify({ type: 'pid', Kp: kp, Ki: ki, Kd: kd });
+            ws.send(pidMessage);
+            showStatus(`PID diperbarui → Kp: ${kp}, Ki: ${ki}, Kd: ${kd}`, 'success');
+            setTimeout(() => { document.getElementById('status').style.display = 'none'; }, 3000);
+        }
+
+        function sendSetpoint() {
+            const setpoint = parseFloat(document.getElementById('setpoint').value);
+            if (!isNaN(setpoint) && ws && ws.readyState === WebSocket.OPEN) {
+
+                const kp = parseFloat(document.getElementById('kp').value);
+                const ki = parseFloat(document.getElementById('ki').value);
+                const kd = parseFloat(document.getElementById('kd').value);
+                if (!isNaN(kp) && !isNaN(ki) && !isNaN(kd)) {
+                    ws.send(JSON.stringify({ type: 'pid', Kp: kp, Ki: ki, Kd: kd }));
+                }
+
+                startTime = performance.now();
+                responseStartTime = null;
+                setpointChangedTime = 0;
+                reachedSetpoint = false;
+                setpointReachedTime = null;
+                transientCalculated = false;
+                
+                timeData = [];
+                positionData = [];
+                setpointData = [];
+
+                initialPosition = positionData.length > 0 ? positionData[positionData.length - 1] : 0;
+
+                analysisResults = {
+                    delayTime: null, riseTimeStart: null, riseTimeEnd: null,
+                    peakTime: null, peakValue: null, settlingTime: null,
+                    maxOvershoot: null, steadyStateValue: null
+                };
+                
+                document.getElementById('transientAnalysis').style.display = 'none';
+                document.getElementById('analysisLegend').style.display = 'none';
+                
+                removeAnalysisMarkers();
+                
+                currentSetpoint = setpoint;
+                updateChartScale(setpoint);
+                ws.send(setpoint.toString());
+                showStatus(`Setpoint: ${setpoint}°  |  Kp: ${kp}, Ki: ${ki}, Kd: ${kd}`, 'success');
+                
+                setTimeout(() => {
+                    document.getElementById('status').style.display = 'none';
+                }, 3000);
+            } else {
+                showStatus('Tidak dapat mengirim setpoint. Periksa koneksi.', 'error');
+            }
+        }
+        
+        function showStatus(message, type) {
+            const statusDiv = document.getElementById('status');
+            statusDiv.textContent = message;
+            statusDiv.className = type;
+            statusDiv.style.display = 'block';
+        }
+        
+        function calculateTransient() {
+            if (timeData.length < 10 || positionData.length < 10) {
+                showStatus('Not enough data for analysis', 'error');
+                return;
+            }
+            
+            const initialValue = positionData[0];
+            const targetValue = currentSetpoint;
+            
+            const steadyStateValue = findSteadyStateValue(positionData);
+            analysisResults.steadyStateValue = steadyStateValue;
+            
+            const stepSize = Math.abs(targetValue - initialValue);
+            
+            const delayTime = calculateDelayTime(timeData, positionData, initialValue, steadyStateValue);
+            analysisResults.delayTime = delayTime;
+            
+            const riseTimeResults = calculateRiseTime(timeData, positionData, initialValue, steadyStateValue);
+            analysisResults.riseTimeStart = riseTimeResults.startTime;
+            analysisResults.riseTimeEnd = riseTimeResults.endTime;
+            
+            const peakInfo = findPeakTime(timeData, positionData, initialValue, targetValue);
+            analysisResults.peakTime = peakInfo.peakTime;
+            analysisResults.peakValue = peakInfo.peakValue;
+            
+            const settlingTime = calculateSettlingTime(timeData, positionData, steadyStateValue);
+            analysisResults.settlingTime = settlingTime;
+            
+            const maxOvershoot = calculateMaxOvershoot(positionData, initialValue, targetValue, steadyStateValue);
+            analysisResults.maxOvershoot = maxOvershoot;
+            
+            const steadyStateError = Math.abs(targetValue - steadyStateValue);
+            
+            document.getElementById('delayTime').textContent = (delayTime / 1000).toFixed(3) + ' s';
+            document.getElementById('riseTime').textContent = (riseTimeResults.riseTime / 1000).toFixed(3) + ' s';
+            document.getElementById('peakTime').textContent = (peakInfo.peakTime / 1000).toFixed(3) + ' s';
+            document.getElementById('settlingTime').textContent = (settlingTime / 1000).toFixed(3) + ' s';
+            document.getElementById('maxOvershoot').textContent = maxOvershoot.toFixed(2) + '%';
+            document.getElementById('steadyStateError').textContent = steadyStateError.toFixed(3) + '°';
+            
+            document.getElementById('transientAnalysis').style.display = 'block';
+            
+            addAnalysisMarkers();
+            updateAnalysisLegend();
+            document.getElementById('analysisLegend').style.display = 'flex';
+        }
+        
+        function findSteadyStateValue(positionData) {
+            const numPoints = Math.max(10, Math.floor(positionData.length * 0.2));
+            const endSlice = positionData.slice(-numPoints);
+            return endSlice.reduce((sum, val) => sum + val, 0) / endSlice.length;
+        }
+        
+        function calculateDelayTime(timeData, positionData, initialValue, steadyStateValue) {
+            const finalChange = steadyStateValue - initialValue;
+            const halfwayPoint = initialValue + (finalChange * 0.5);
+            
+            for (let i = 1; i < positionData.length; i++) {
+                if (finalChange > 0) {
+                    if (positionData[i] >= halfwayPoint) {
+                        if (i > 0 && positionData[i-1] < halfwayPoint) {
+                            const ratio = (halfwayPoint - positionData[i-1]) / (positionData[i] - positionData[i-1]);
+                            return timeData[i-1] + ratio * (timeData[i] - timeData[i-1]);
+                        }
+                        return timeData[i];
+                    }
+                } else {
+                    if (positionData[i] <= halfwayPoint) {
+                        if (i > 0 && positionData[i-1] > halfwayPoint) {
+                            const ratio = (positionData[i-1] - halfwayPoint) / (positionData[i-1] - positionData[i]);
+                            return timeData[i-1] + ratio * (timeData[i] - timeData[i-1]);
+                        }
+                        return timeData[i];
+                    }
+                }
+            }
+            return timeData[0]; 
+        }
+        
+        function calculateRiseTime(timeData, positionData, initialValue, steadyStateValue) {
+            const finalChange = steadyStateValue - initialValue;
+            const tenPercent = initialValue + (finalChange * 0.1);
+            const ninetyPercent = initialValue + (finalChange * 0.9);
+            
+            let startTime = null;
+            let endTime = null;
+            
+            for (let i = 1; i < positionData.length; i++) {
+                if (finalChange > 0) {
+                    if (startTime === null && positionData[i] >= tenPercent && positionData[i-1] < tenPercent) {
+                        const ratio = (tenPercent - positionData[i-1]) / (positionData[i] - positionData[i-1]);
+                        startTime = timeData[i-1] + ratio * (timeData[i] - timeData[i-1]);
+                    }
+                    if (startTime !== null && endTime === null && positionData[i] >= ninetyPercent && positionData[i-1] < ninetyPercent) {
+                        const ratio = (ninetyPercent - positionData[i-1]) / (positionData[i] - positionData[i-1]);
+                        endTime = timeData[i-1] + ratio * (timeData[i] - timeData[i-1]);
+                        break;
+                    }
+                } else {
+                    if (startTime === null && positionData[i] <= tenPercent && positionData[i-1] > tenPercent) {
+                        const ratio = (positionData[i-1] - tenPercent) / (positionData[i-1] - positionData[i]);
+                        startTime = timeData[i-1] + ratio * (timeData[i] - timeData[i-1]);
+                    }
+                    if (startTime !== null && endTime === null && positionData[i] <= ninetyPercent && positionData[i-1] > ninetyPercent) {
+                        const ratio = (positionData[i-1] - ninetyPercent) / (positionData[i-1] - positionData[i]);
+                        endTime = timeData[i-1] + ratio * (timeData[i] - timeData[i-1]);
+                        break;
+                    }
+                }
+            }
+            
+            if (startTime === null) startTime = timeData[0];
+            if (endTime === null) endTime = timeData[Math.min(timeData.length - 1, Math.floor(timeData.length * 0.5))];
+            
+            return {
+                startTime: startTime,
+                endTime: endTime,
+                riseTime: endTime - startTime
+            };
+        }
+        
+        function findPeakTime(timeData, positionData, initialValue, targetValue) {
+            let peakValue = initialValue;
+            let peakIndex = 0;
+            
+            const isIncreasing = targetValue > initialValue;
+            const startIndex = Math.max(1, Math.floor(positionData.length * 0.05));
+            
+            for (let i = startIndex; i < positionData.length; i++) {
+                if (isIncreasing) {
+                    if (positionData[i] > peakValue) {
+                        peakValue = positionData[i];
+                        peakIndex = i;
+                    }
+                } else {
+                    if (positionData[i] < peakValue) {
+                        peakValue = positionData[i];
+                        peakIndex = i;
+                    }
+                }
+            }
+            
+            return {
+                peakValue: peakValue,
+                peakTime: timeData[peakIndex],
+                peakIndex: peakIndex
+            };
+        }
+        
+        function calculateSettlingTime(timeData, positionData, steadyStateValue) {
+            const tolerance = Math.abs(steadyStateValue) * 0.02; 
+            const minTolerance = 0.1; 
+            const actualTolerance = Math.max(tolerance, minTolerance);
+            
+            let lastOutsideBandTime = timeData[0];
+            
+            for (let i = positionData.length - 1; i >= 0; i--) {
+                if (Math.abs(positionData[i] - steadyStateValue) > actualTolerance) {
+                    lastOutsideBandTime = timeData[i];
+                    break;
+                }
+            }
+            
+            for (let i = 0; i < timeData.length; i++) {
+                if (timeData[i] > lastOutsideBandTime) {
+                    return timeData[i];
+                }
+            }
+            
+            return timeData[timeData.length - 1];
+        }
+        
+        function calculateMaxOvershoot(positionData, initialValue, targetValue, steadyStateValue) {
+            const stepSize = Math.abs(targetValue - initialValue);
+            if (stepSize === 0) return 0;
+            
+            let maxOvershoot = 0; 
+            const isIncreasing = targetValue > initialValue;
+            
+            for (let i = 0; i < positionData.length; i++) {
+                let overshoot = 0;
+                
+                if (isIncreasing) {
+                    if (positionData[i] > targetValue) {
+                        overshoot = positionData[i] - targetValue;
+                    }
+                } else {
+                    if (positionData[i] < targetValue) {
+                        overshoot = targetValue - positionData[i];
+                    }
+                }
+                
+                if (overshoot > maxOvershoot) {
+                    maxOvershoot = overshoot;
+                }
+            }
+            
+            return (maxOvershoot / stepSize) * 100;
+        }
+        
+        function addAnalysisMarkers() {
+            removeAnalysisMarkers();
+            
+            if (analysisResults.delayTime === null || analysisResults.delayTime === undefined) return;
+            
+            const yMin = chart.scales.y.min || 0;
+            const lastTime = timeData[timeData.length - 1] || 1000;
+            
+            function findYAtTime(targetTime) {
+                for (let i = 0; i < timeData.length; i++) {
+                    if (timeData[i] >= targetTime) {
+                        if (i === 0) return positionData[0];
+                        const ratio = (targetTime - timeData[i-1]) / (timeData[i] - timeData[i-1]);
+                        return positionData[i-1] + ratio * (positionData[i] - positionData[i-1]);
+                    }
+                }
+                return positionData[positionData.length - 1];
+            }
+            
+            const delayTimeY = findYAtTime(analysisResults.delayTime);
+            chart.data.datasets.push({
+                label: 'Delay Time X',
+                data: [{x: 0, y: delayTimeY}, {x: analysisResults.delayTime, y: delayTimeY}],
+                borderColor: 'rgba(255, 165, 0, 0.8)',
+                borderWidth: 2,
+                borderDash: [8, 4],
+                pointRadius: 0,
+                fill: false
+            });
+            chart.data.datasets.push({
+                label: 'Delay Time Y',
+                data: [{x: analysisResults.delayTime, y: yMin}, {x: analysisResults.delayTime, y: delayTimeY}],
+                borderColor: 'rgba(255, 165, 0, 0.8)',
+                borderWidth: 2,
+                borderDash: [8, 4],
+                pointRadius: 0,
+                fill: false
+            });
+            
+            const riseStartY = findYAtTime(analysisResults.riseTimeStart);
+            chart.data.datasets.push({
+                label: 'Rise Start X',
+                data: [{x: 0, y: riseStartY}, {x: analysisResults.riseTimeStart, y: riseStartY}],
+                borderColor: 'rgba(50, 205, 50, 0.8)',
+                borderWidth: 2,
+                borderDash: [8, 4],
+                pointRadius: 0,
+                fill: false
+            });
+            chart.data.datasets.push({
+                label: 'Rise Start Y',
+                data: [{x: analysisResults.riseTimeStart, y: yMin}, {x: analysisResults.riseTimeStart, y: riseStartY}],
+                borderColor: 'rgba(50, 205, 50, 0.8)',
+                borderWidth: 2,
+                borderDash: [8, 4],
+                pointRadius: 0,
+                fill: false
+            });
+            
+            const riseEndY = findYAtTime(analysisResults.riseTimeEnd);
+            chart.data.datasets.push({
+                label: 'Rise End X',
+                data: [{x: 0, y: riseEndY}, {x: analysisResults.riseTimeEnd, y: riseEndY}],
+                borderColor: 'rgba(50, 205, 50, 0.8)',
+                borderWidth: 2,
+                borderDash: [8, 4],
+                pointRadius: 0,
+                fill: false
+            });
+            chart.data.datasets.push({
+                label: 'Rise End Y',
+                data: [{x: analysisResults.riseTimeEnd, y: yMin}, {x: analysisResults.riseTimeEnd, y: riseEndY}],
+                borderColor: 'rgba(50, 205, 50, 0.8)',
+                borderWidth: 2,
+                borderDash: [8, 4],
+                pointRadius: 0,
+                fill: false
+            });
+            
+            chart.data.datasets.push({
+                label: 'Peak Time X',
+                data: [{x: 0, y: analysisResults.peakValue}, {x: analysisResults.peakTime, y: analysisResults.peakValue}],
+                borderColor: 'rgba(255, 0, 255, 0.8)',
+                borderWidth: 2,
+                borderDash: [8, 4],
+                pointRadius: 0,
+                fill: false
+            });
+            chart.data.datasets.push({
+                label: 'Peak Time Y',
+                data: [{x: analysisResults.peakTime, y: yMin}, {x: analysisResults.peakTime, y: analysisResults.peakValue}],
+                borderColor: 'rgba(255, 0, 255, 0.8)',
+                borderWidth: 2,
+                borderDash: [8, 4],
+                pointRadius: 0,
+                fill: false
+            });
+            
+            const settlingTimeY = findYAtTime(analysisResults.settlingTime);
+            chart.data.datasets.push({
+                label: 'Settling Time X',
+                data: [{x: 0, y: settlingTimeY}, {x: analysisResults.settlingTime, y: settlingTimeY}],
+                borderColor: 'rgba(128, 0, 128, 0.8)',
+                borderWidth: 2,
+                borderDash: [8, 4],
+                pointRadius: 0,
+                fill: false
+            });
+            chart.data.datasets.push({
+                label: 'Settling Time Y',
+                data: [{x: analysisResults.settlingTime, y: yMin}, {x: analysisResults.settlingTime, y: settlingTimeY}],
+                borderColor: 'rgba(128, 0, 128, 0.8)',
+                borderWidth: 2,
+                borderDash: [8, 4],
+                pointRadius: 0,
+                fill: false
+            });
+            
+            if (analysisResults.steadyStateValue) {
+                const tolerance = Math.max(Math.abs(analysisResults.steadyStateValue) * 0.02, 0.1);
+                const upperBound = analysisResults.steadyStateValue + tolerance;
+                const lowerBound = analysisResults.steadyStateValue - tolerance;
+                
+                chart.data.datasets.push({
+                    label: 'Steady State Upper',
+                    data: [{x: 0, y: upperBound}, {x: lastTime, y: upperBound}],
+                    borderColor: 'rgba(255, 192, 203, 0.6)',
+                    borderWidth: 1,
+                    borderDash: [4, 2],
+                    pointRadius: 0,
+                    fill: false
+                });
+                chart.data.datasets.push({
+                    label: 'Steady State Lower',
+                    data: [{x: 0, y: lowerBound}, {x: lastTime, y: lowerBound}],
+                    borderColor: 'rgba(255, 192, 203, 0.6)',
+                    borderWidth: 1,
+                    borderDash: [4, 2],
+                    pointRadius: 0,
+                    fill: false
+                });
+            }
+            
+            analysisMarkers.visible = true;
+            chart.update('none');
+        }
+        
+        function removeAnalysisMarkers() {
+            chart.data.datasets = chart.data.datasets.slice(0, 2);
+            analysisMarkers.visible = false;
+            chart.update('none');
+        }
+        
+        function toggleAnalysisMarkers() {
+            if (analysisMarkers.visible) {
+                removeAnalysisMarkers();
+            } else {
+                if (analysisResults.delayTime !== null) {
+                    addAnalysisMarkers();
+                } else {
+                    showStatus('No analysis data available. Run analysis first.', 'error');
+                }
+            }
+        }
+        
+        function updateAnalysisLegend() {
+            const legendContainer = document.getElementById('analysisLegend');
+            legendContainer.innerHTML = '';
+            
+            const legendItems = [
+                { color: 'rgba(255, 165, 0, 0.8)', label: 'Delay Time' },
+                { color: 'rgba(50, 205, 50, 0.8)', label: 'Rise Time (10%-90%)' },
+                { color: 'rgba(255, 0, 255, 0.8)', label: 'Peak Time' },
+                { color: 'rgba(128, 0, 128, 0.8)', label: 'Settling Time' },
+                { color: 'rgba(255, 192, 203, 0.6)', label: 'Settling Band (±2%)' }
+            ];
+            
+            legendItems.forEach(item => {
+                const legendItem = document.createElement('div');
+                legendItem.className = 'legend-item';
+                
+                const colorBox = document.createElement('div');
+                colorBox.className = 'legend-color';
+                colorBox.style.backgroundColor = item.color;
+                
+                const label = document.createElement('span');
+                label.className = 'legend-label';
+                label.textContent = item.label;
+                
+                legendItem.appendChild(colorBox);
+                legendItem.appendChild(label);
+                legendContainer.appendChild(legendItem);
+            });
+        }
+        
+        window.onload = function() {
+            initChart();
+            connectWebSocket();
+            
+            document.getElementById('setpoint').addEventListener('keypress', function(e) {
+                if (e.key === 'Enter') {
+                    sendSetpoint();
+                }
+            });
+
+            ['kp', 'ki', 'kd'].forEach(id => {
+                document.getElementById(id).addEventListener('keypress', function(e) {
+                    if (e.key === 'Enter') sendPID();
+                });
+            });
+        };
+        
+        window.onbeforeunload = function() {
+            if (ws) {
+                ws.close();
+            }
+        };
+    </script>
+</body>
+</html>
+
+
